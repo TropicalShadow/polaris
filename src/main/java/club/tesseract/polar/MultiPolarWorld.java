@@ -94,6 +94,7 @@ public class MultiPolarWorld implements ChunkLoader {
 
     private MultiPolarWorld(Builder builder) {
         this.regionManager = new RegionManager(builder.source, builder.evictTtlMs, builder.saveOnEvict);
+        this.regionManager.setMaxCachedRegions(builder.maxCachedRegions);
         this.regionSize = builder.regionSize;
         this.worldAccess = builder.worldAccess;
         this.writeEnabled = builder.source.supportsWrite();
@@ -141,7 +142,8 @@ public class MultiPolarWorld implements ChunkLoader {
                 .exceptionally(ex -> {
                     log.error("Failed to load chunk ({}, {}) from region {}: {}",
                             chunkX, chunkZ, key, ex.getMessage(), ex);
-                    return null;
+                    // Returning null would tell Minestom the chunk does not exist, and it would put an empty one there.
+                    throw ex instanceof java.util.concurrent.CompletionException wrapped ? wrapped : new java.util.concurrent.CompletionException(ex);
                 }).join();
     }
 
@@ -391,12 +393,7 @@ public class MultiPolarWorld implements ChunkLoader {
      * or {@code null} if this specific chunk was not included when the region was saved.
      */
     private @Nullable PolarChunk findChunk(@NotNull PolarWorld world, int chunkX, int chunkZ) {
-        for (PolarChunk chunk : world.chunks()) {
-            if (chunk.x() == chunkX && chunk.z() == chunkZ) {
-                return chunk;
-            }
-        }
-        return null;
+        return world.chunkAt(chunkX, chunkZ);
     }
 
     /**
@@ -433,6 +430,7 @@ public class MultiPolarWorld implements ChunkLoader {
         private RegionSource source;
         private int regionSize = 32;
         private long evictTtlMs = Duration.ofMinutes(5).toMillis();
+        private int maxCachedRegions = 0;
         private long evictCheckIntervalMs = Duration.ofSeconds(30).toMillis();
         private long saveIntervalMs = Duration.ofMinutes(1).toMillis();
         private boolean saveGeneratedChunks = false;
@@ -468,6 +466,16 @@ public class MultiPolarWorld implements ChunkLoader {
          */
         public @NotNull Builder evictAfter(@NotNull Duration duration) {
             this.evictTtlMs = duration.toMillis();
+            return this;
+        }
+
+        /**
+         * Read-only sources only: the most decoded regions to hold at once. The one used longest ago goes first,
+         * without waiting for {@link #evictAfter}. Default: 0, no limit.
+         */
+        public @NotNull Builder maxCachedRegions(int regions) {
+            if (regions < 0) throw new IllegalArgumentException("maxCachedRegions must be >= 0");
+            this.maxCachedRegions = regions;
             return this;
         }
 

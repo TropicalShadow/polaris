@@ -4,7 +4,8 @@ plugins {
 }
 
 group = "club.tesseract"
-version = "0.1.0-beta"
+// The release workflow takes the version from the tag.
+version = System.getenv("TAG_VERSION") ?: "0.2.0-beta"
 
 repositories {
     mavenCentral()
@@ -24,6 +25,7 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter-params")
     testImplementation("org.mockito:mockito-core:5.14.2")
     testImplementation("org.mockito:mockito-junit-jupiter:5.14.2")
+    testImplementation(libs.slf4j.api)
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testRuntimeOnly(libs.logback)
 }
@@ -56,5 +58,37 @@ tasks {
         classpath = sourceSets["test"].runtimeClasspath
         workingDir = file("run")
         standardInput = System.`in`
+    }
+}
+
+publishing {
+    repositories {
+        maven {
+            name = "release"
+            url = uri("https://repo.tesseract.club/releases")
+            credentials {
+                username = System.getenv("MAVEN_USERNAME")
+                password = System.getenv("MAVEN_SECRET")
+            }
+        }
+    }
+
+    publications.create<MavenPublication>("polaris") {
+        from(components["java"])
+
+        pom {
+            name = "Polaris"
+            description = "A multi-region Polar world loader for Minestom"
+            url = "https://github.com/TropicalShadow/polaris"
+            licenses {
+                license {
+                    name = "MIT"
+                    url = "https://opensource.org/licenses/MIT"
+                }
+            }
+            scm {
+                url = "https://github.com/TropicalShadow/polaris"
+            }
+        }
     }
 }

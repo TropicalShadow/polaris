@@ -260,4 +260,34 @@ class RegionManagerTest {
     void source_returnsConfiguredSource() {
         assertSame(source, manager.source());
     }
+
+    @Test
+    void readOnlyRegionsAreEvictedWhileTheirChunksAreLoaded(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        java.nio.file.Files.write(dir.resolve("region_0_0.polar"), club.tesseract.polar.TestPolarHelper.emptyWorldBytes());
+        var readOnly = new RegionManager(club.tesseract.polar.source.FileSystemRegionSource.readOnly(dir), 20, true);
+        var key = new RegionKey(0, 0);
+        readOnly.getOrLoad(key).get();
+        readOnly.retainChunk(3, 3, 32);
+        assertEquals(0, readOnly.tickEviction());
+        Thread.sleep(40);
+        assertEquals(1, readOnly.tickEviction());
+        readOnly.releaseChunk(3, 3, 32);
+        assertNotNull(readOnly.getOrLoad(key).get());
+    }
+
+    @Test
+    void readOnlyCacheDropsTheRegionUsedLongestAgo(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        for (int x = 0; x < 4; x++)
+            java.nio.file.Files.write(dir.resolve("region_" + x + "_0.polar"), club.tesseract.polar.TestPolarHelper.emptyWorldBytes());
+        var readOnly = new RegionManager(club.tesseract.polar.source.FileSystemRegionSource.readOnly(dir), 60_000, true);
+        readOnly.setMaxCachedRegions(2);
+        for (int x = 0; x < 2; x++) { readOnly.getOrLoad(new RegionKey(x, 0)).get(); Thread.sleep(5); }
+        readOnly.getOrLoad(new RegionKey(0, 0)).get();
+        Thread.sleep(5);
+        readOnly.getOrLoad(new RegionKey(2, 0)).get();
+        assertNotNull(readOnly.getIfReady(new RegionKey(0, 0)));
+        assertNull(readOnly.getIfReady(new RegionKey(1, 0)));
+        assertNotNull(readOnly.getIfReady(new RegionKey(2, 0)));
+        assertEquals(2, readOnly.getLoadedRegionCount());
+    }
 }

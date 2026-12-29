@@ -21,14 +21,25 @@ public class FileSystemRegionSource implements RegionSource {
 
     private final Path root;
     private final Executor executor;
+    private final boolean writable;
 
     public FileSystemRegionSource(Path root) {
         this(root, Executors.newVirtualThreadPerTaskExecutor());
     }
 
     public FileSystemRegionSource(Path root, Executor executor) {
+        this(root, executor, true);
+    }
+
+    private FileSystemRegionSource(Path root, Executor executor, boolean writable) {
         this.root = root;
         this.executor = executor;
+        this.writable = writable;
+    }
+
+    /** A source for maps that never change while the server runs. */
+    public static FileSystemRegionSource readOnly(Path root) {
+        return new FileSystemRegionSource(root, Executors.newVirtualThreadPerTaskExecutor(), false);
     }
 
 
@@ -51,6 +62,7 @@ public class FileSystemRegionSource implements RegionSource {
 
     @Override
     public CompletableFuture<Void> write(RegionKey key, byte[] data) {
+        if (!writable) return CompletableFuture.failedFuture(new UnsupportedOperationException("Read-only source"));
         return CompletableFuture.runAsync(() -> {
             try {
                 Files.createDirectories(root);
@@ -73,7 +85,7 @@ public class FileSystemRegionSource implements RegionSource {
 
     @Override
     public boolean supportsWrite() {
-        return true;
+        return writable;
     }
 
     @Override

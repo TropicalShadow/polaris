@@ -51,6 +51,7 @@ public class RegionManager {
     private final long evictTtlMs;
     private final boolean saveOnEvict;
     private volatile @Nullable Function<RegionEntry, byte[]> serializer;
+    private volatile int maxCachedRegions;
 
     public RegionManager(@NotNull RegionSource source, long evictTtlMs, boolean saveOnEvict) {
         this.source = source;
@@ -64,6 +65,24 @@ public class RegionManager {
      */
     public void setSerializer(@Nullable Function<RegionEntry, byte[]> serializer) {
         this.serializer = serializer;
+    }
+
+    /** Limits how many regions of a read-only source stay decoded. 0 means no limit. */
+    public void setMaxCachedRegions(int regions) {
+        this.maxCachedRegions = regions;
+    }
+
+    /** Dropping an entry never affects a caller already holding its world. */
+    private void trimCache(@NotNull RegionKey latest) {
+        int limit = maxCachedRegions;
+        if (limit == 0 || source.supportsWrite()) return;
+        while (registry.size() > limit) {
+            var oldest = registry.entrySet().stream()
+                    .filter(e -> e.getValue().state == RegionState.READY && !e.getKey().equals(latest))
+                    .min(java.util.Comparator.comparingLong(e -> e.getValue().lastAccessMs));
+            if (oldest.isEmpty()) return;
+            registry.remove(oldest.get().getKey(), oldest.get().getValue());
+        }
     }
 
     /**
@@ -116,6 +135,7 @@ public class RegionManager {
      * not normally happen.
      */
     public void retainChunk(int chunkX, int chunkZ, int regionSize) {
+        if (!source.supportsWrite()) return;
         RegionKey key = RegionKey.fromChunk(chunkX, chunkZ, regionSize);
         RegionEntry entry = registry.get(key);
         if (entry != null) {
@@ -129,6 +149,7 @@ public class RegionManager {
      * Must be called when Minestom unloads a chunk (ChunkUnloadEvent).
      */
     public void releaseChunk(int chunkX, int chunkZ, int regionSize) {
+        if (!source.supportsWrite()) return;
         RegionKey key = RegionKey.fromChunk(chunkX, chunkZ, regionSize);
         RegionEntry entry = registry.get(key);
         if (entry != null) {
@@ -150,6 +171,9 @@ public class RegionManager {
      *   <li>The region is in READY state (not still loading).</li>
      *   <li>The region has been idle for longer than the configured TTL.</li>
      * </ol>
+     *
+     * <p>With a read-only source the first condition does not apply: a region is dropped once no chunk
+     * has been read from it for the TTL, and is read again if another chunk is needed.
      *
      * <p>Dirty region handling depends on the {@code saveOnEvict} setting:
      * <ul>
@@ -469,6 +493,8 @@ public class RegionManager {
         entry.state = RegionState.READY;
         entry.lastAccessMs = System.currentTimeMillis();
 
+        trimCache(key);
+
         log.debug("Region {} loaded ({} chunks)", key,
                 world.chunks() != null ? world.chunks().size() : 0);
 
@@ -487,7 +513,15 @@ public class RegionManager {
     }
 
     private boolean canEvict(@NotNull RegionEntry entry, long now) {
-        if (entry.state != RegionState.READY || entry.refs.get() != 0) {
+        if (entry.state != RegionState.READY) {
+            return false;
+        }
+        // Loaded chunks hold their own copy of the blocks. Without writes the decoded region is only a cache,
+        // and far too large to keep for as long as someone stands in it.
+        if (!source.supportsWrite()) {
+            return (now - entry.lastAccessMs) > evictTtlMs;
+        }
+        if (entry.refs.get() != 0) {
             return false;
         }
         long idleSince = entry.lastUnloadMs > 0 ? entry.lastUnloadMs : entry.lastAccessMs;
@@ -571,12 +605,7 @@ public class RegionManager {
             if (state != RegionState.READY || world == null) {
                 return false;
             }
-            for (var chunk : world.chunks()) {
-                if (chunk.x() == chunkX && chunk.z() == chunkZ) {
-                    return true;
-                }
-            }
-            return false;
+            return world.chunkAt(chunkX, chunkZ) != null;
         }
 
         void markDirtyCoords(int chunkX, int chunkZ) {

@@ -54,7 +54,7 @@ public final class ChunkSerializer {
                 ? originalWorld.compression()
                 : PolarWorld.CompressionType.ZSTD;
         byte minSection = originalWorld != null ? originalWorld.minSection() : (byte) -4;
-        byte maxSection = originalWorld != null ? originalWorld.maxSection() : (byte) 20;
+        byte maxSection = originalWorld != null ? originalWorld.maxSection() : (byte) 19;
         byte[] userData = originalWorld != null ? originalWorld.userData() : new byte[0];
 
         PolarWorld newWorld = new PolarWorld(
@@ -74,6 +74,15 @@ public final class ChunkSerializer {
      * Converts a Minestom {@link Chunk} to a {@link PolarChunk}.
      */
     public static @NotNull PolarChunk toPolarChunk(@NotNull Chunk chunk) {
+        chunk.lockReadLock();
+        try {
+            return read(chunk);
+        } finally {
+            chunk.unlockReadLock();
+        }
+    }
+
+    private static @NotNull PolarChunk read(@NotNull Chunk chunk) {
         int minSection = chunk.getMinSection();
         int maxSection = chunk.getMaxSection();
         int sectionCount = maxSection - minSection;
@@ -88,7 +97,7 @@ public final class ChunkSerializer {
                 chunk.getChunkX(),
                 chunk.getChunkZ(),
                 sections,
-                List.of(),
+                blockEntities(chunk),
                 new int[32][],
                 new byte[0]
         );
@@ -109,7 +118,7 @@ public final class ChunkSerializer {
             for (int z = 0; z < 16; z++) {
                 for (int x = 0; x < 16; x++) {
                     Block block = chunk.getBlock(x, baseY + y, z);
-                    String blockName = block.name();
+                    String blockName = block.state();
 
                     int paletteIdx = blockPaletteIndex.computeIfAbsent(blockName, name -> {
                         int idx = blockPaletteList.size();
@@ -119,29 +128,51 @@ public final class ChunkSerializer {
 
                     blockData[y * 256 + z * 16 + x] = paletteIdx;
 
-                    if (!block.isAir()) {
+                    if (!block.air()) {
                         isEmpty = false;
                     }
                 }
             }
         }
 
-        if (isEmpty && blockPaletteList.size() == 1) {
-            return new PolarSection();
+        List<String> biomePalette = new ArrayList<>();
+        int[] biomeData = new int[PolarSection.BIOME_PALETTE_SIZE];
+        for (int i = 0; i < biomeData.length; i++) {
+            String biome = chunk.getBiome(i & 15, baseY + (i >> 8), i >> 4 & 15).name();
+            int index = biomePalette.indexOf(biome);
+            if (index == -1) {
+                index = biomePalette.size();
+                biomePalette.add(biome);
+            }
+            biomeData[i] = index;
         }
-
-        String[] biomePalette = new String[]{"minecraft:plains"};
 
         return new PolarSection(
                 blockPaletteList.toArray(new String[0]),
-                blockData,
-                biomePalette,
-                null,
+                isEmpty && blockPaletteList.size() == 1 ? null : blockData,
+                biomePalette.toArray(new String[0]),
+                biomePalette.size() == 1 ? null : biomeData,
                 PolarSection.LightContent.MISSING,
                 null,
                 PolarSection.LightContent.MISSING,
                 null
         );
+    }
+
+    private static @NotNull List<PolarChunk.BlockEntity> blockEntities(@NotNull Chunk chunk) {
+        List<PolarChunk.BlockEntity> found = new ArrayList<>();
+        for (int y = chunk.getMinSection() * 16; y < chunk.getMaxSection() * 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    // Only blocks with a handler or NBT are cached.
+                    Block block = chunk.getBlock(x, y, z, Block.Getter.Condition.CACHED);
+                    if (block == null || block.handler() == null && !block.hasNbt()) continue;
+                    String handler = block.handler() == null ? null : block.handler().getKey().asString();
+                    found.add(new PolarChunk.BlockEntity(x, y, z, handler, block.nbt()));
+                }
+            }
+        }
+        return found;
     }
 
     private static long packCoords(int x, int z) {
