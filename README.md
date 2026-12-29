@@ -47,11 +47,11 @@ Add the dependency to your `build.gradle.kts`:
 ```kotlin
 repositories {
     mavenCentral()
-    // Add repository where polaris is published
+    maven("https://repo.tesseract.club/releases")
 }
 
 dependencies {
-    implementation("club.tesseract:polaris:0.1.0-beta")
+    implementation("club.tesseract:polaris:0.2.0-beta")
 }
 ```
 
@@ -81,6 +81,22 @@ loader.hook(instance);
 // On shutdown
 loader.close();
 ```
+
+### Read-only maps
+
+For a map that never changes, use a read-only source. Regions are then dropped as soon as they have been idle for `evictAfter`, even while their chunks are loaded:
+
+```java
+MultiPolarWorld loader = MultiPolarWorld.builder()
+    .source(FileSystemRegionSource.readOnly(Path.of("world/regions")))
+    .regionSize(8)
+    .maxCachedRegions(48)
+    .evictAfter(Duration.ofSeconds(10))
+    .evictCheckInterval(Duration.ofSeconds(5))
+    .build();
+```
+
+`maxCachedRegions` caps memory when many regions load at once. A decoded region is much larger than its file. Reading one chunk decodes the whole region, so prefer a small `regionSize` such as 8 for large, detailed maps.
 
 ## Region Layout
 
@@ -209,7 +225,9 @@ public class S3RegionSource implements RegionSource {
 
 ## Known Limitations (Beta)
 
-- **Biomes**: Currently hardcoded to `minecraft:plains` - actual biome data is not preserved
-- **Block Entities**: Not serialized (chests, signs, etc. lose their contents)
 - **Heightmaps**: Not fully implemented
 - **Light Data**: Marked as missing - Minestom recalculates lighting
+
+## Releasing
+
+Push a version tag such as `0.2.0-beta`. GitHub Actions runs the tests and publishes that version to `repo.tesseract.club`.
